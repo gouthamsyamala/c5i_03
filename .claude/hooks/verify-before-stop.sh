@@ -25,7 +25,9 @@ cd "$(dirname "$0")/../.."
 
 # --- Check 1: tests pass -----------------------------------------
 if ! npm run test --silent > /tmp/pipelineflow-stop-hook-tests.log 2>&1; then
-  REASON="Tests are failing. Fix them before finishing. See the tail below:\n$(tail -n 15 /tmp/pipelineflow-stop-hook-tests.log)"
+  CLEAN_LOG=$(sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' /tmp/pipelineflow-stop-hook-tests.log | tail -n 15)
+  REASON="Tests are failing. Fix them before finishing. See the tail below:
+${CLEAN_LOG}"
   jq -n --arg reason "$REASON" '{"decision":"block","reason":$reason}'
   exit 0
 fi
@@ -38,13 +40,15 @@ MISSING=""
 CHANGED_TS_FILES=$(git diff --name-only --diff-filter=ACM -- '*.ts' '*.tsx' 2>/dev/null || true)
 for FILE in $CHANGED_TS_FILES; do
   [ -f "$FILE" ] || continue
-  # Print line number : previous line, for every exported function line
-  awk '
+  # Process substitution (< <(...)), not a pipe, so MISSING set below
+  # actually survives outside the loop instead of dying in a subshell.
+  while IFS= read -r HIT; do
+    MISSING="${MISSING}${HIT}
+"
+  done < <(awk '
     /^export (async )?function/ { if (prev !~ /^\/\//) print FILENAME":"NR": "$0 }
     { prev = $0 }
-  ' "$FILE" | while read -r HIT; do
-    MISSING="${MISSING}${HIT}\n"
-  done
+  ' "$FILE")
 done
 
 if [ -n "${MISSING:-}" ]; then
